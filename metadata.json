@@ -1,0 +1,6 @@
+{
+  "name": "MargenPro",
+  "description": "Gestión móvil de compras, escaneo de facturas con IA y cálculo automático de márgenes y precios de venta.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
