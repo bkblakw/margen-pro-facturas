@@ -1,0 +1,11 @@
+{
+	"appId": "com.bkblakw.margenpro",
+	"appName": "MargenPro",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#070A10"
+	}
+}

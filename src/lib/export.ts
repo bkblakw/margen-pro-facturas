@@ -1,6 +1,17 @@
 import { AppSettings, BackupPayload, CatalogProduct, SavedInvoice } from '../types';
 import { calculateCostVariation } from './pricing';
 
+interface MargenProAndroidBridge {
+  shareExportFile?: (filename: string, mimeType: string, content: string) => void;
+  setTheme?: (isDark: boolean) => void;
+}
+
+declare global {
+  interface Window {
+    MargenProAndroid?: MargenProAndroidBridge;
+  }
+}
+
 function escapeCsvCell(value: string | number): string {
   const str = String(value);
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes(';')) {
@@ -42,9 +53,16 @@ export function exportCatalogToCSV(products: CatalogProduct[], currencySymbol = 
 
   // UTF-8 BOM so Microsoft Excel reads Spanish accents cleanly
   const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const dateTag = new Date().toISOString().slice(0, 10);
-  triggerDownload(blob, `catalogo_margenpro_${dateTag}.csv`);
+  const filename = `catalogo_margenpro_${dateTag}.csv`;
+
+  if (window.MargenProAndroid?.shareExportFile) {
+    window.MargenProAndroid.shareExportFile(filename, 'text/csv', csvContent);
+    return;
+  }
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, filename);
 }
 
 export function exportBackupJSON(
@@ -60,11 +78,19 @@ export function exportBackupJSON(
     products,
     invoices,
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+  const jsonText = JSON.stringify(payload, null, 2);
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const filename = `respaldo_margenpro_${dateTag}.json`;
+
+  if (window.MargenProAndroid?.shareExportFile) {
+    window.MargenProAndroid.shareExportFile(filename, 'application/json', jsonText);
+    return;
+  }
+
+  const blob = new Blob([jsonText], {
     type: 'application/json;charset=utf-8;',
   });
-  const dateTag = new Date().toISOString().slice(0, 10);
-  triggerDownload(blob, `respaldo_margenpro_${dateTag}.json`);
+  triggerDownload(blob, filename);
 }
 
 export function parseBackupJSON(rawText: string): BackupPayload {

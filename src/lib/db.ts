@@ -133,6 +133,11 @@ export function applyThemeToDocument(theme: 'dark' | 'light'): void {
     document.documentElement.classList.remove('dark');
   }
   try {
+    window.MargenProAndroid?.setTheme?.(theme === 'dark');
+  } catch {
+    // ignore native bridge errors
+  }
+  try {
     localStorage.setItem(LS_THEME_KEY, theme);
   } catch {
     // ignore storage errors

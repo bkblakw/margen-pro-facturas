@@ -29,6 +29,7 @@ import {
   normalizeText,
 } from '../lib/pricing';
 import { compressImageForScan } from '../lib/imageUtils';
+import { scanInvoiceImage } from '../lib/mobileScan';
 
 interface ScannerViewProps {
   settings: AppSettings;
@@ -108,23 +109,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       const { dataUrl, mimeType } = await compressImageForScan(file);
       setPreviewUrl(dataUrl);
 
-      const response = await fetch('/api/scan-invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: dataUrl,
-          mimeType,
-          categories: Object.keys(settings.categoryMargins),
-          userApiKey: settings.geminiApiKey.trim() || undefined,
-        }),
-      });
-
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload?.error || 'Error al analizar la factura.');
-      }
-
-      const data = payload as ScannedInvoiceResult;
+      const data = await scanInvoiceImage(
+        dataUrl,
+        mimeType,
+        Object.keys(settings.categoryMargins),
+        settings.geminiApiKey
+      );
       const items: InvoiceDraftItem[] = (data.items || []).map((item) => ({
         id: crypto.randomUUID(),
         name: item.name || 'Producto sin nombre',

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   AlertCircle,
   CheckCircle2,
@@ -43,7 +44,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettingsSync());
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [invoices, setInvoices] = useState<SavedInvoice[]>([]);
-  const [hasServerKey, setHasServerKey] = useState<boolean>(true);
+  const [hasServerKey, setHasServerKey] = useState<boolean>(!Capacitor.isNativePlatform());
   const [isLoaded, setIsLoaded] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
@@ -58,11 +59,14 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     async function init() {
+      const isNative = Capacitor.isNativePlatform();
       const [state, healthRes] = await Promise.all([
         loadAppState(),
-        fetch('/api/health')
-          .then((r) => r.json())
-          .catch(() => ({ hasServerKey: false })),
+        isNative
+          ? Promise.resolve({ hasServerKey: false })
+          : fetch('/api/health')
+              .then((r) => r.json())
+              .catch(() => ({ hasServerKey: false })),
       ]);
       if (!mounted) return;
       setSettings(state.settings);
