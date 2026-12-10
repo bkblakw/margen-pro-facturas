@@ -173,11 +173,3 @@ export async function scanInvoiceImage(
 
   return normalizeResult(payload as Record<string, unknown>);
 }
-```[cite: 4, 5, 8]
-
-### Pasos para probarlo
-1. **Guarda el cambio en `src/lib/mobileScan.ts` en `main`:** al hacer commit, GitHub Actions debería disparar automáticamente el workflow de compilación del APK.
-2. **Espera la compilación y descarga el nuevo APK:** ve a la pestaña **Actions** en GitHub, espera a que el build termine en verde, descarga el nuevo artefacto/APK e instálalo en el teléfono.
-3. **Prueba en la app:** pega tu clave `gsk_...` de Groq en Ajustes y saca o elige una foto de factura.
-
-¿Quieres que revisemos también `SettingsView.tsx` o `ScannerView.tsx` por si el texto de ayuda en Ajustes todavía dice "Gemini API Key" o si hay algún detalle al pasar la foto?
