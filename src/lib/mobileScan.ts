@@ -1,6 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { ScannedInvoiceResult } from '../types';
 
+const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
+
 function normalizeResult(raw: Record<string, unknown>): ScannedInvoiceResult {
   const items = Array.isArray(raw.items)
     ? raw.items.map((item: Record<string, unknown>) => {
@@ -29,7 +32,15 @@ function normalizeResult(raw: Record<string, unknown>): ScannedInvoiceResult {
   };
 }
 
-async function scanViaDirectMobileApi(
+function toDataUrl(dataUrlOrBase64: string, mimeType: string): string {
+  if (dataUrlOrBase64.startsWith('data:')) {
+    return dataUrlOrBase64;
+  }
+  const safeMime = mimeType || 'image/jpeg';
+  return `data:${safeMime};base64,${dataUrlOrBase64.trim()}`;
+}
+
+async function scanViaGroqMobileApi(
   dataUrl: string,
   mimeType: string,
   categories: string[],
@@ -38,19 +49,19 @@ async function scanViaDirectMobileApi(
   const cleanKey = userApiKey.trim();
   if (!cleanKey) {
     throw new Error(
-      'Ingresa tu Gemini API Key en Ajustes para escanear facturas desde la app móvil.'
+      'Ingresa tu Groq API Key (gsk_...) en Ajustes para escanear facturas desde la app móvil.'
     );
   }
 
-  const cleanBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+  const imageUrl = toDataUrl(dataUrl, mimeType);
   const categoryHint =
     categories.length > 0
       ? `Categorías disponibles del negocio: ${categories.join(', ')}. Asigna la categoría más adecuada de esa lista cuando corresponda, o sugiere una categoría corta en español si ninguna aplica.`
       : 'Sugiere una categoría comercial corta en español (ej. Bebidas, Abarrotes, Lácteos, Limpieza, Electrónica, Ferretería, Otros).';
 
   const promptText = [
-    'Analiza esta imagen de factura, ticket o comprobante de compra.',
-    'Extrae con precisión cada línea de producto comprada.',
+    'Eres un sistema experto en digitalización contable y lectura OCR de facturas comerciales en español.',
+    'Analiza esta imagen de factura, ticket o comprobante de compra y extrae con precisión cada línea de producto comprada.',
     'Reglas importantes:',
     '- Si un producto tiene cantidad y precio total de línea pero no muestra precio unitario explícito, calcula unitPrice = subtotal / quantity.',
     '- Si quantity no es explícita, usa 1.',
@@ -58,98 +69,76 @@ async function scanViaDirectMobileApi(
     '- Normaliza el nombre del producto limpiando códigos internos innecesarios si dificultan la lectura, pero conservando marca, presentación o peso/volumen.',
     `- ${categoryHint}`,
     '- Extrae también el nombre del proveedor (supplier), la fecha (invoiceDate) y el total impreso final de la factura (invoiceTotal) si aparecen.',
+    'Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:',
+    '{"supplier":"string","invoiceDate":"string","invoiceTotal":0,"items":[{"name":"string","quantity":1,"unitPrice":0,"subtotal":0,"suggestedCategory":"string"}]}',
   ].join('\n');
 
-  const requestBody = {
-    systemInstruction: {
-      parts: [
+  const res = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cleanKey}`,
+    },
+    body: JSON.stringify({
+      model: GROQ_VISION_MODEL,
+      temperature: 0.2,
+      max_completion_tokens: 2048,
+      response_format: { type: 'json_object' },
+      messages: [
         {
-          text: 'Eres un sistema experto en digitalización contable y lectura OCR de facturas comerciales en español. Devuelve exclusivamente JSON estricto que cumpla con el esquema solicitado.',
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: promptText,
+            },
+            {
+              type: 'image_url',
+              image_url: {
+                url: imageUrl,
+              },
+            },
+          ],
         },
       ],
-    },
-    contents: [
-      {
-        parts: [
-          {
-            inlineData: {
-              mimeType,
-              data: cleanBase64,
-            },
-          },
-          { text: promptText },
-        ],
-      },
-    ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          supplier: { type: 'STRING' },
-          invoiceDate: { type: 'STRING' },
-          invoiceTotal: { type: 'NUMBER' },
-          items: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                name: { type: 'STRING' },
-                quantity: { type: 'NUMBER' },
-                unitPrice: { type: 'NUMBER' },
-                subtotal: { type: 'NUMBER' },
-                suggestedCategory: { type: 'STRING' },
-              },
-              required: ['name', 'quantity', 'unitPrice', 'subtotal', 'suggestedCategory'],
-            },
-          },
-        },
-        required: ['supplier', 'invoiceDate', 'invoiceTotal', 'items'],
-      },
-    },
-  };
+    }),
+  });
 
-  const modelsToTry = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
-  let lastError = 'Error al conectar con Gemini API.';
-
-  for (const model of modelsToTry) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': cleanKey,
-      },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (res.status === 404) {
-      lastError = `Modelo ${model} no disponible para esta clave.`;
-      continue;
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const apiMsg = payload?.error?.message || 'Error al conectar con la API de Groq.';
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      throw new Error(
+        'La Groq API Key ingresada no es válida o no tiene permisos. Verifica tu clave en Ajustes.'
+      );
     }
-
-    const payload = await res.json();
-    if (!res.ok) {
-      const apiMsg = payload?.error?.message || lastError;
-      if (res.status === 400 || res.status === 401 || res.status === 403) {
-        throw new Error(
-          'La Gemini API Key ingresada no es válida o no tiene permisos. Verifica tu clave en Ajustes.'
-        );
-      }
-      if (res.status === 429) {
-        throw new Error(
-          'Se alcanzó el límite de solicitudes de tu Gemini API Key. Intenta nuevamente en unos segundos.'
-        );
-      }
-      throw new Error(apiMsg);
+    if (res.status === 429) {
+      throw new Error(
+        'Se alcanzó el límite de solicitudes o tokens de tu cuenta en Groq. Intenta nuevamente en unos segundos.'
+      );
     }
-
-    const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
-    const parsed = JSON.parse(String(rawText).trim()) as Record<string, unknown>;
-    return normalizeResult(parsed);
+    throw new Error(apiMsg);
   }
 
-  throw new Error(lastError);
+  const rawContent = payload?.choices?.[0]?.message?.content;
+  const rawText =
+    typeof rawContent === 'string'
+      ? rawContent
+      : Array.isArray(rawContent)
+        ? rawContent
+            .map((part: { text?: string }) => part?.text ?? '')
+            .join('')
+        : '{}';
+
+  const cleanedJson = String(rawText)
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleanedJson || '{}') as Record<string, unknown>;
+  return normalizeResult(parsed);
 }
 
 export async function scanInvoiceImage(
@@ -159,7 +148,7 @@ export async function scanInvoiceImage(
   userApiKey: string
 ): Promise<ScannedInvoiceResult> {
   if (Capacitor.isNativePlatform()) {
-    return scanViaDirectMobileApi(dataUrl, mimeType, categories, userApiKey);
+    return scanViaGroqMobileApi(dataUrl, mimeType, categories, userApiKey);
   }
 
   const response = await fetch('/api/scan-invoice', {
@@ -174,7 +163,7 @@ export async function scanInvoiceImage(
   });
 
   if (response.status === 404 || response.status === 405) {
-    return scanViaDirectMobileApi(dataUrl, mimeType, categories, userApiKey);
+    return scanViaGroqMobileApi(dataUrl, mimeType, categories, userApiKey);
   }
 
   const payload = await response.json();
@@ -184,3 +173,11 @@ export async function scanInvoiceImage(
 
   return normalizeResult(payload as Record<string, unknown>);
 }
+```[cite: 4, 5, 8]
+
+### Pasos para probarlo
+1. **Guarda el cambio en `src/lib/mobileScan.ts` en `main`:** al hacer commit, GitHub Actions debería disparar automáticamente el workflow de compilación del APK.
+2. **Espera la compilación y descarga el nuevo APK:** ve a la pestaña **Actions** en GitHub, espera a que el build termine en verde, descarga el nuevo artefacto/APK e instálalo en el teléfono.
+3. **Prueba en la app:** pega tu clave `gsk_...` de Groq en Ajustes y saca o elige una foto de factura.
+
+¿Quieres que revisemos también `SettingsView.tsx` o `ScannerView.tsx` por si el texto de ayuda en Ajustes todavía dice "Gemini API Key" o si hay algún detalle al pasar la foto?
